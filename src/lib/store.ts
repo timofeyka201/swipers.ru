@@ -12,6 +12,7 @@ import {
   learn,
   learnReason,
   learnAction,
+  learnQuery,
   undoLearning,
   unlearn,
   type RejectReason,
@@ -335,7 +336,9 @@ export const useStore = create<State>()(
         }),
 
       startFeed: ({ provider, query }) =>
-        set({
+        set((s) => ({
+          // Что человек ищет, лента запоминает и после поиска.
+          taste: query.trim() ? learnQuery(s.taste, query) : s.taste,
           deck: [],
           index: 0,
           history: [],
@@ -343,7 +346,7 @@ export const useStore = create<State>()(
           provider,
           query,
           seed: Math.floor(Math.random() * 1e9),
-        }),
+        })),
 
       appendPage: (products, cursor, provider, providerLabel) =>
         set((s) => {

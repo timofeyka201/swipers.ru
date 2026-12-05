@@ -1,5 +1,6 @@
 import { categoryLabel } from "./categories";
 import { baseId } from "./ids";
+import { itemType, typeOfText } from "./item-type";
 import type { Product } from "./types";
 
 /**
@@ -19,6 +20,14 @@ export type Taste = {
   categories: Record<string, number>;
   brands: Record<string, number>;
   /**
+   * Типы вещей из названия: «Кроссовки и кеды», «Платья», «Сумки».
+   *
+   * Главный сигнал вкуса. Категория каталога слишком грубая («Обувь»,
+   * «Дом и сад»), и учиться на ней значит после трёх лайкнутых кроссовок
+   * показывать туфли на шпильке. Тип точнее, поэтому весит больше.
+   */
+  types?: Record<string, number>;
+  /**
    * Скрытые метки из названия: «материал:кожа», «цвет:чёрный», «стиль:спорт».
    *
    * Категория говорит, что это за вещь, метка — какая она. Кожаная сумка и
@@ -37,6 +46,7 @@ export const emptyTaste = (): Taste => ({
   picked: [],
   categories: {},
   brands: {},
+  types: {},
   tags: {},
   reasons: {},
 });
@@ -81,6 +91,7 @@ export function decay(taste: Taste, now = Date.now()): Taste {
     ...taste,
     categories: fade(taste.categories),
     brands: fade(taste.brands),
+    types: fade(taste.types ?? {}),
     tags: fade(taste.tags ?? {}),
     decayedAt: now,
   };
@@ -126,13 +137,25 @@ const bumpTags = (
 
 /** Копия профиля, в которой можно править веса. Метки есть всегда: профиль
  *  мог быть заведён до их появления. */
-const draft = (taste: Taste): Taste & { tags: Record<string, number> } => ({
+const draft = (
+  taste: Taste,
+): Taste & { tags: Record<string, number>; types: Record<string, number> } => ({
   ...taste,
   categories: normalizeCategories(taste.categories),
   brands: { ...taste.brands },
+  types: { ...taste.types },
   tags: { ...taste.tags },
   reasons: { ...taste.reasons },
 });
+
+/**
+ * Сколько решение весит для типа вещи. Лайк — 1.5: тип точнее категории.
+ * Отказ — −0.4, заметно сильнее, чем для категории (−0.15): если человек
+ * пятый раз подряд листает мимо тапочек, тапочек ему не надо, а «Обувь»
+ * от этого хуже не стала.
+ */
+const typeWeight = (decision: "like" | "dislike" | "super") =>
+  decision === "super" ? 3 : decision === "like" ? 1.5 : -0.4;
 
 /**
  * Обычный отказ слабо влияет на категорию: причина может быть в одном товаре.
@@ -145,6 +168,7 @@ export function learn(
   const next = draft(taste);
   const weight = decision === "super" ? 2 : decision === "like" ? 1 : -0.15;
   bump(next.categories, categoryLabel(product.category), weight);
+  bump(next.types, itemType(product), typeWeight(decision));
   if (decision !== "dislike") {
     bump(next.brands, product.brand, weight * 0.7);
     bumpTags(next.tags, product.tags, weight);
@@ -169,6 +193,7 @@ export function unlearn(
   const next = draft(taste);
   const weight = -(decision === "super" ? 2 : decision === "like" ? 1 : -0.15);
   bump(next.categories, categoryLabel(product.category), weight);
+  bump(next.types, itemType(product), -typeWeight(decision));
   if (decision !== "dislike") {
     bump(next.brands, product.brand, weight * 0.7);
     bumpTags(next.tags, product.tags, weight);
@@ -186,6 +211,7 @@ export function unlearn(
 export function learnVisit(taste: Taste, product: Product): Taste {
   const next = draft(taste);
   bump(next.categories, categoryLabel(product.category), 3);
+  bump(next.types, itemType(product), 4);
   bump(next.brands, product.brand, 2.1);
   bumpTags(next.tags, product.tags, 3);
   return next;
@@ -201,8 +227,11 @@ export function learnReason(
   const next = draft(taste);
   next.reasons[reason] = (next.reasons[reason] ?? 0) + 1;
 
-  if (reason === "category")
-    bump(next.categories, categoryLabel(product.category), -2.5);
+  if (reason === "category") {
+    // «Не та категория» — на деле почти всегда «не тот тип вещи».
+    bump(next.categories, categoryLabel(product.category), -1.5);
+    bump(next.types, itemType(product), -3);
+  }
   if (reason === "look") {
     bump(next.brands, product.brand, -1.5);
     /*
@@ -239,6 +268,10 @@ export type TasteHint = {
   /** курсы нужны там, где считается попадание в бюджет */
   rates?: Record<string, number>;
   categories?: Record<string, number>;
+  /** типы вещей: долгий вкус плюс намерение текущей сессии */
+  types?: Record<string, number>;
+  /** 0…1: насколько сейчас нужна разведка (человек отвергает всё подряд) */
+  explore?: number;
   brands?: Record<string, number>;
   tags?: Record<string, number>;
   exclude?: string[];
@@ -263,22 +296,53 @@ export function toHint(
     );
   const categories = normalizeCategories(taste.categories);
   const session: Record<string, number> = {};
+  /*
+   * Намерение сессии — по типу вещи. Если последние лайки — платья, сейчас
+   * человек выбирает платье, и следующая страница должна быть про платья,
+   * даже если вообще он больше любит сумки. Отказы подряд по одному типу
+   * так же быстро его гасят.
+   */
+  const sessionTypes: Record<string, number> = {};
   for (const entry of recent.slice(0, 12)) {
     const age = Date.now() - (entry.at ?? 0);
     if (age < 0 || age > 1800000) continue;
     const key = categoryLabel(entry.product.category);
+    const fade = Math.exp(-age / 900000);
     session[key] =
-      (session[key] ?? 0) +
-      (entry.decision === "dislike" ? -0.1 : 1) * Math.exp(-age / 900000);
+      (session[key] ?? 0) + (entry.decision === "dislike" ? -0.1 : 1) * fade;
+    const type = itemType(entry.product);
+    if (type)
+      sessionTypes[type] =
+        (sessionTypes[type] ?? 0) +
+        (entry.decision === "dislike" ? -0.6 : 1.2) * fade;
   }
   for (const [key, value] of Object.entries(session))
     categories[key] =
       (categories[key] ?? 0) + Math.max(-1, Math.min(2.5, value));
+  const types: Record<string, number> = { ...taste.types };
+  for (const [key, value] of Object.entries(sessionTypes))
+    types[key] = (types[key] ?? 0) + Math.max(-4, Math.min(3, value));
+  /*
+   * Человек листает мимо всего подряд — значит, то, что мы считаем его
+   * вкусом, сейчас не про то. Просим ленту больше разведывать: так новое
+   * намерение («теперь ищу платье») находится за страницу, а не за пять.
+   */
+  const fresh = recent
+    .slice(0, 12)
+    .filter((e) => {
+      const age = Date.now() - (e.at ?? 0);
+      return age >= 0 && age <= 1800000;
+    });
+  const likes = fresh.filter((e) => e.decision !== "dislike").length;
+  const explore =
+    fresh.length >= 8 ? Math.max(0, Math.min(1, (3 - likes) / 3)) : undefined;
   return {
     picked: taste.picked.length ? taste.picked : undefined,
     budget: taste.budget || undefined,
     rates,
     categories: trim(categories),
+    types: trim(types),
+    explore,
     categoryBudgets: taste.categoryBudgets,
     brands: trim(taste.brands),
     tags: trim(taste.tags ?? {}),
@@ -332,7 +396,7 @@ export function undoLearning(
   after: Taste,
 ): Taste {
   const next = draft(current);
-  for (const field of ["categories", "brands", "tags"] as const) {
+  for (const field of ["categories", "brands", "types", "tags"] as const) {
     const b =
       field === "categories"
         ? normalizeCategories(before.categories)
@@ -350,5 +414,33 @@ export function undoLearning(
       else next.signals[key] = before.signals[key];
     }
   }
+  return next;
+}
+
+/**
+ * Поисковый запрос — самое прямое «вот что я ищу». Тип вещи из запроса
+ * («кроссовки», «сумка через плечо») получает вес как от лайка, и после
+ * того как человек закроет поиск, лента продолжит предлагать то же самое.
+ * Раз в сутки на тип: повторный поиск того же профиль не раздувает.
+ */
+export function learnQuery(
+  taste: Taste,
+  query: string,
+  now = Date.now(),
+): Taste {
+  const type = typeOfText(query);
+  if (!type) return taste;
+  const key = "query:" + type;
+  if (taste.signals?.[key] && now - taste.signals[key] < 86400000) return taste;
+  const next = draft(taste);
+  bump(next.types, type, 2);
+  next.signals = Object.fromEntries(
+    [
+      [key, now],
+      ...Object.entries(taste.signals ?? {}).filter(
+        ([k, at]) => k !== key && now - at < 86400000,
+      ),
+    ].slice(0, 150),
+  );
   return next;
 }
