@@ -1,4 +1,5 @@
 import type { Product } from "./types";
+import { itemTarget, itemType, typeOfText } from "./item-type";
 
 /**
  * Поиск по витрине.
@@ -136,7 +137,8 @@ const SYNONYMS: string[][] = [
   ["шторы", "занавески", "curtains"],
   ["ковёр", "ковер", "carpet", "rug"],
   // Марки пишут и так, и так — «чехол на айфон» обязан находить iPhone.
-  ["айфон", "iphone", "apple", "эпл"],
+  // Только iPhone: «apple» здесь находил чехлы для Apple Watch и Pencil.
+  ["айфон", "iphone"],
   ["самсунг", "samsung"],
   ["ксиоми", "сяоми", "xiaomi", "redmi"],
   ["хуавей", "huawei"],
@@ -229,7 +231,9 @@ function haystacks(all: Product[]): Hay[] {
  * `need` — сколько групп слов обязаны найтись: сперва спрашиваем все, и
  * только если не нашлось ничего, соглашаемся на одну.
  */
-function relevance(p: Product, h: Hay, terms: Term[], phrase: string, need: number): number {
+type Intent = { type?: string; target?: string };
+
+function relevance(p: Product, h: Hay, terms: Term[], phrase: string, need: number, intent: Intent = {}): number {
   let found = 0;
   let score = 0;
   for (const term of terms) {
@@ -243,6 +247,17 @@ function relevance(p: Product, h: Hay, terms: Term[], phrase: string, need: numb
   }
   if (found < need) return 0;
 
+  /*
+   * Сам предмет. «Кроссовки» в начале названия «Шнурки для кроссовок» или
+   * «Кроссовки для кукол» — не то, что искали. Совпал тип вещи — это
+   * попадание; вещь для куклы или питомца, когда о них не просили, уходит
+   * в конец выдачи (но не пропадает: вдруг искали именно её).
+   */
+  const type = itemType(p);
+  if (intent.type && type?.split(" · ")[0] === intent.type) score += 3;
+  const target = itemTarget(p.title);
+  if (target && target !== intent.target) score -= 6;
+
   // Запрос целиком в названии — это именно то, что искали.
   if (phrase.length > 2 && h.title.includes(phrase)) score += 8;
   // Слово в начале названия весит больше: там стоит сам предмет.
@@ -252,7 +267,7 @@ function relevance(p: Product, h: Hay, terms: Term[], phrase: string, need: numb
   // Популярность и оценка — только как разделитель равных.
   score += Math.min(1, Math.log10(1 + (p.soldCount ?? 0)) / 6);
   if (p.rating) score += (p.rating - 4) * 0.25;
-  return score;
+  return Math.max(0.01, score);
 }
 
 export type SearchResult = {
@@ -289,13 +304,14 @@ export function searchCatalog(
   const hay = haystacks(all);
   const phrase = normalize(query);
   const accept = opts.accept;
+  const intent: Intent = { type: typeOfText(query), target: itemTarget(query) };
 
   const collect = (need: number) => {
     const found: { p: Product; s: number }[] = [];
     for (let i = 0; i < all.length; i++) {
       const p = all[i];
       if (accept && !accept(p)) continue;
-      const s = relevance(p, hay[i], terms, phrase, need);
+      const s = relevance(p, hay[i], terms, phrase, need, intent);
       if (s > 0) found.push({ p, s });
     }
     found.sort((a, b) => b.s - a.s);
