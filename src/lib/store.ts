@@ -12,6 +12,7 @@ import {
   learn,
   learnReason,
   learnAction,
+  learnQuery,
   undoLearning,
   unlearn,
   type RejectReason,
@@ -184,6 +185,7 @@ type State = {
     info: { date: string | null; source: string },
   ) => void;
   setFilters: (filters: Filters) => void;
+  applySearch: (filters: Filters, query: string) => void;
   setTheme: (theme: "system" | "light" | "dark") => void;
   finishOnboarding: () => void;
   finishTaste: (
@@ -334,8 +336,20 @@ export const useStore = create<State>()(
           history: [],
         }),
 
-      startFeed: ({ provider, query }) =>
+      applySearch: (filters, query) => {
+        const s = get();
         set({
+          query,
+          taste: learnQuery(s.taste, query),
+          updatedAt: Date.now(),
+        });
+        get().setFilters(filters);
+      },
+
+      startFeed: ({ provider, query }) =>
+        set((s) => ({
+          // Что человек ищет, лента запоминает и после поиска.
+          taste: query.trim() ? learnQuery(s.taste, query) : s.taste,
           deck: [],
           index: 0,
           history: [],
@@ -343,7 +357,7 @@ export const useStore = create<State>()(
           provider,
           query,
           seed: Math.floor(Math.random() * 1e9),
-        }),
+        })),
 
       appendPage: (products, cursor, provider, providerLabel) =>
         set((s) => {

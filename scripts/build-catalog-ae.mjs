@@ -21,6 +21,7 @@ import { call, env, pause, spent, token, AeError } from "./ae-api.mjs";
 import { shortCategory } from "./ae-category.mjs";
 import { categoryByTitle } from "./ae-taxonomy.mjs";
 import { tagsByTitle } from "./ae-tags.mjs";
+import taxonomy from "./item-type.cjs";
 import { inScope, scopeLines } from "./ae-scope.mjs";
 
 const args = Object.fromEntries(
@@ -210,6 +211,7 @@ function toProduct(row, feedTitle) {
 
   return {
     id: `ae-${id}`,
+    classification: taxonomy.classifyItem(title),
     title,
     description: String(pick(a, "description", "shortDescription") ?? "").slice(0, 4000),
     url: String(link ?? `https://aliexpress.ru/item/${id}.html`),
