@@ -1,4 +1,5 @@
 "use client";
+import { recommendationAllowed } from "./recommendation-policy";
 
 import { useEffect, useState } from "react";
 import { create } from "zustand";
@@ -373,7 +374,11 @@ export const useStore = create<State>()(
             ...s.seen.map(baseId),
             ...s.rejected.map(baseId),
           ]);
-          const fresh = products.filter((p) => !known.has(baseId(p.id)));
+          const fresh = products.filter(
+            (p) =>
+              !known.has(baseId(p.id)) &&
+              (s.query.trim() || recommendationAllowed(p)),
+          );
           return {
             deck: [...s.deck, ...fresh],
             cursor,
@@ -800,7 +805,7 @@ export const useStore = create<State>()(
     }),
     {
       name: "swipe1688",
-      version: 7,
+      version: 8,
       storage: createJSONStorage(() => localStorage),
       migrate: (state) => ({
         ...withoutGameState(state),
