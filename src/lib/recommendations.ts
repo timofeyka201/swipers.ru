@@ -1,3 +1,4 @@
+import { recommendationAllowed } from "./recommendation-policy";
 import type { Product } from "./types";
 import type { TasteHint } from "./taste";
 import { categoryLabel } from "./categories";
@@ -23,7 +24,7 @@ function index(all: Product[]): Index {
     types: new Map(),
     tags: new Map(),
     brands: new Map(),
-    order: shuffle(all, 7193),
+    order: shuffle(all.filter(recommendationAllowed), 7193),
   };
   const add = (map: Map<string, Product[]>, key: string, p: Product) => {
     const bucket = map.get(key);
@@ -64,6 +65,7 @@ export function recommend(
         excluded.has(baseId(p.id)) ||
         pool.has(baseId(p.id)) ||
         !accept(p) ||
+        !recommendationAllowed(p) ||
         (itemTarget(p.title) && (hint.types?.[itemType(p) ?? ""] ?? 0) <= 0)
       )
         continue;
