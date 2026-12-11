@@ -65,8 +65,7 @@ export default function Home() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("q");
     if (q) {
-      useStore.setState({ query: q });
-      useStore.getState().setFilters({});
+      useStore.getState().applySearch({}, q);
     }
     fetch("/api/health")
       .then((r) => r.json())
@@ -264,8 +263,7 @@ export default function Home() {
         value={s.filters}
         query={s.query}
         onApply={(filters, query) => {
-          useStore.setState({ query });
-          s.setFilters(filters);
+          s.applySearch(filters, query);
           setError("");
           setEnded(false);
           setRetry((v) => v + 1);

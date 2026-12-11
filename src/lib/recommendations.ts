@@ -1,7 +1,7 @@
 import type { Product } from "./types";
 import type { TasteHint } from "./taste";
 import { categoryLabel } from "./categories";
-import { itemType } from "./item-type";
+import { itemType, itemTarget } from "./item-type";
 import { baseId } from "./ids";
 import { toRub } from "./money";
 import { mulberry32, shuffle } from "./providers/types";
@@ -60,7 +60,12 @@ export function recommend(
     let added = 0;
     for (let n = 0; n < bucket.length && added < limit; n++) {
       const p = bucket[(start + n) % bucket.length];
-      if (excluded.has(baseId(p.id)) || pool.has(baseId(p.id)) || !accept(p))
+      if (
+        excluded.has(baseId(p.id)) ||
+        pool.has(baseId(p.id)) ||
+        !accept(p) ||
+        (itemTarget(p.title) && (hint.types?.[itemType(p) ?? ""] ?? 0) <= 0)
+      )
         continue;
       pool.set(baseId(p.id), p);
       added++;

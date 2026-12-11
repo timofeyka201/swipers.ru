@@ -185,6 +185,7 @@ type State = {
     info: { date: string | null; source: string },
   ) => void;
   setFilters: (filters: Filters) => void;
+  applySearch: (filters: Filters, query: string) => void;
   setTheme: (theme: "system" | "light" | "dark") => void;
   finishOnboarding: () => void;
   finishTaste: (
@@ -334,6 +335,16 @@ export const useStore = create<State>()(
           cursor: null,
           history: [],
         }),
+
+      applySearch: (filters, query) => {
+        const s = get();
+        set({
+          query,
+          taste: learnQuery(s.taste, query),
+          updatedAt: Date.now(),
+        });
+        get().setFilters(filters);
+      },
 
       startFeed: ({ provider, query }) =>
         set((s) => ({

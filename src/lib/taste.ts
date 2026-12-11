@@ -1,6 +1,6 @@
 import { categoryLabel } from "./categories";
 import { baseId } from "./ids";
-import { itemType, typeOfText } from "./item-type";
+import { itemType } from "./item-type";
 import type { Product } from "./types";
 
 /**
@@ -27,6 +27,7 @@ export type Taste = {
    * показывать туфли на шпильке. Тип точнее, поэтому весит больше.
    */
   types?: Record<string, number>;
+  searchIntent?: { type: string; at: number };
   /**
    * Скрытые метки из названия: «материал:кожа», «цвет:чёрный», «стиль:спорт».
    *
@@ -320,6 +321,13 @@ export function toHint(
     categories[key] =
       (categories[key] ?? 0) + Math.max(-1, Math.min(2.5, value));
   const types: Record<string, number> = { ...taste.types };
+  if (
+    taste.searchIntent &&
+    Date.now() - taste.searchIntent.at >= 0 &&
+    Date.now() - taste.searchIntent.at < 1800000
+  ) {
+    types[taste.searchIntent.type] = (types[taste.searchIntent.type] ?? 0) + 2;
+  }
   for (const [key, value] of Object.entries(sessionTypes))
     types[key] = (types[key] ?? 0) + Math.max(-4, Math.min(3, value));
   /*
@@ -327,12 +335,10 @@ export function toHint(
    * вкусом, сейчас не про то. Просим ленту больше разведывать: так новое
    * намерение («теперь ищу платье») находится за страницу, а не за пять.
    */
-  const fresh = recent
-    .slice(0, 12)
-    .filter((e) => {
-      const age = Date.now() - (e.at ?? 0);
-      return age >= 0 && age <= 1800000;
-    });
+  const fresh = recent.slice(0, 12).filter((e) => {
+    const age = Date.now() - (e.at ?? 0);
+    return age >= 0 && age <= 1800000;
+  });
   const likes = fresh.filter((e) => e.decision !== "dislike").length;
   const explore =
     fresh.length >= 8 ? Math.max(0, Math.min(1, (3 - likes) / 3)) : undefined;
@@ -428,19 +434,7 @@ export function learnQuery(
   query: string,
   now = Date.now(),
 ): Taste {
-  const type = typeOfText(query);
-  if (!type) return taste;
-  const key = "query:" + type;
-  if (taste.signals?.[key] && now - taste.signals[key] < 86400000) return taste;
-  const next = draft(taste);
-  bump(next.types, type, 2);
-  next.signals = Object.fromEntries(
-    [
-      [key, now],
-      ...Object.entries(taste.signals ?? {}).filter(
-        ([k, at]) => k !== key && now - at < 86400000,
-      ),
-    ].slice(0, 150),
-  );
-  return next;
+  const type = itemType({ title: query });
+  if (!type) return query.trim() ? { ...taste, searchIntent: undefined } : taste;
+  return { ...taste, searchIntent: { type, at: now } };
 }
